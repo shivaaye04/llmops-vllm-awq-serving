@@ -1,0 +1,57 @@
+name: ci-cd
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    env:
+      API_KEY: ${{ secrets.API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: |
+          pip install -r requirements.txt
+          python -m pytest -v
+      - name: Build image
+        run: docker build -t llm-api:ci .
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push to GHCR
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:latest
+          docker tag llm-api:ci $IMAGE
+          docker push $IMAGE
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: demo
+      - name: Deploy
+        run: |
+          test -n "$API_KEY"
+          kind load docker-image llm-api:ci --name demo
+          kubectl create secret generic llm-secret --from-literal=api-key="$API_KEY"
+          kubectl apply -f k8s/
+          kubectl rollout status deployment/llm-api --timeout=120s
+      - name: Smoke test
+        run: |
+          kubectl port-forward service/llm-api 8080:80 &
+          sleep 5
+          curl -f http://localhost:8080/health
+          for i in 1 2; do
+            curl -f -X POST http://localhost:8080/generate \
+              -H "x-api-key: $API_KEY" -H "Content-Type: application/json" \
+              -d '{"prompt":"hello"}'
+            echo
+          done
+          kubectl get pods,svc
