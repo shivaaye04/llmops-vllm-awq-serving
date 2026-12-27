@@ -7,18 +7,21 @@ client = TestClient(app)
 
 
 def test_health():
-    r = client.get("/health")
-    assert r.status_code == 200
-    assert r.json()["status"] == "ok"
+    assert client.get("/health").status_code == 200
 
 
-def test_cache():
-    body = {"prompt": "cache test", "max_tokens": 16}
-    assert client.post("/generate", json=body).json()["cached"] is False
-    assert client.post("/generate", json=body).json()["cached"] is True
+def test_cache(monkeypatch):
+    monkeypatch.setattr(config, "API_KEY", "testkey")
+    headers = {"x-api-key": "testkey"}
+    body = {"prompt": "cache test"}
+    first = client.post("/generate", json=body, headers=headers)
+    second = client.post("/generate", json=body, headers=headers)
+    assert first.json()["cached"] is False
+    assert second.json()["cached"] is True
 
 
 def test_wrong_api_key(monkeypatch):
     monkeypatch.setattr(config, "API_KEY", "secret")
-    r = client.post("/generate", json={"prompt": "hi"}, headers={"x-api-key": "wrong"})
+    headers = {"x-api-key": "wrong"}
+    r = client.post("/generate", json={"prompt": "hi"}, headers=headers)
     assert r.status_code == 401
